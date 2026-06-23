@@ -32,10 +32,39 @@ func SetWebRouter(router *gin.Engine, assets ThemeAssets) {
 	router.Use(static.Serve("/", themeFS))
 	router.NoRoute(func(c *gin.Context) {
 		c.Set(middleware.RouteTagKey, "web")
-		if strings.HasPrefix(c.Request.RequestURI, "/v1") || strings.HasPrefix(c.Request.RequestURI, "/api") || strings.HasPrefix(c.Request.RequestURI, "/assets") {
-			controller.RelayNotFound(c)
-			return
+
+		path := c.Request.URL.Path
+		// Skip known API prefixes that are handled by explicit routes
+		knownPrefixes := []string{"/v1/", "/v1beta/", "/mj/", "/suno/", "/pg/", "/api/", "/assets/", "/oauth/"}
+		for _, prefix := range knownPrefixes {
+			if strings.HasPrefix(path, prefix) {
+				controller.RelayNotFound(c)
+				return
+			}
 		}
+
+		// Check if this is a REST API transparent proxy request
+		// Format: /{model_name} or /{model_name}/*upstream_path
+		parts := strings.Split(path, "/")
+		if len(parts) >= 2 { // /model -> ["", "model"] or /model/path -> ["", "model", "path"]
+			if c.GetHeader("Authorization") != "" {
+				modelName := parts[1]
+				if modelName != "" {
+					// Authenticate the token
+					tokenAuth := middleware.TokenAuth()
+					tokenAuth(c)
+					if !c.IsAborted() {
+						// Proxy the request to REST API channel
+						controller.RelayRestAPI(c, modelName)
+						return
+					}
+					// Auth failed, response already written by TokenAuth
+					return
+				}
+			}
+		}
+
+		// Fallback to SPA index page
 		c.Header("Cache-Control", "no-cache")
 		if common.GetTheme() == "classic" {
 			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.ClassicIndexPage)

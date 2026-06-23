@@ -22,6 +22,7 @@ func SetRouter(router *gin.Engine, assets ThemeAssets) {
 		frontendBaseUrl = ""
 		common.SysLog("FRONTEND_BASE_URL is ignored on master node")
 	}
+
 	if frontendBaseUrl == "" {
 		SetWebRouter(router, assets)
 	} else {

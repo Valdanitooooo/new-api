@@ -72,6 +72,14 @@ func SetRelayRouter(router *gin.Engine) {
 	relayV1Router.Use(middleware.TokenAuth())
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
 	{
+		// REST API proxy route - transparent proxy for arbitrary REST APIs
+		// Model name is extracted from the URL path: /v1/proxy/{model_name}/*upstream_path
+		relayV1Router.Any("/proxy/*path", func(c *gin.Context) {
+			controller.RelayRestAPI(c)
+		})
+	}
+
+	{
 		// WebSocket 路由（统一到 Relay）
 		wsRouter := relayV1Router.Group("")
 		wsRouter.Use(middleware.Distribute())

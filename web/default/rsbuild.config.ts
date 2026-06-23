@@ -15,11 +15,35 @@ export default defineConfig(({ envMode }) => {
 
   const isProd = envMode === 'production'
   const devProxy = Object.fromEntries(
-    (['/api', '/mj', '/pg'] as const).map((key) => [
+    (['/api', '/mj', '/pg', '/v1', '/v1beta', '/suno', '/oauth'] as const).map((key) => [
       key,
       { target: serverUrl, changeOrigin: true },
     ]),
   ) as Record<string, { target: string; changeOrigin: boolean }>
+
+  // Catch-all proxy for REST API transparent proxy requests.
+  // Any request with an Authorization header that doesn't match a known API
+  // prefix is proxied to the Go backend, where the NoRoute handler handles
+  // REST API proxy routing. This allows adding new REST API channels without
+  // modifying source code.
+  const catchAllProxy = {
+    '**': {
+      target: serverUrl,
+      changeOrigin: true,
+      bypass(req: { url?: string; headers: Record<string, string | string[] | undefined> }) {
+        const url = req.url || ''
+        const knownApiPrefixes = ['/api/', '/mj/', '/pg/', '/v1/', '/v1beta/', '/suno/', '/oauth/']
+        if (knownApiPrefixes.some((p) => url.startsWith(p))) {
+          return
+        }
+        const auth = req.headers['authorization']
+        if (auth && url.split('/').length >= 2) {
+          return
+        }
+        return url
+      },
+    },
+  }
 
   return {
     plugins: [pluginReact()],
@@ -66,7 +90,7 @@ export default defineConfig(({ envMode }) => {
     server: {
       host: '0.0.0.0',
       strictPort: false,
-      proxy: devProxy,
+      proxy: { ...devProxy, ...catchAllProxy },
     },
     output: {
       // Production optimizations

@@ -189,6 +189,11 @@ export const CHANNEL_OPTIONS = [
     color: 'blue',
     label: 'ChatGPT Subscription (Codex)',
   },
+  {
+    value: 58,
+    color: 'blue',
+    label: 'REST API',
+  },
 ];
 
 // Channel types that support upstream model list fetching in UI.

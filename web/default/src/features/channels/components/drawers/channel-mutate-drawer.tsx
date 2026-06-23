@@ -448,9 +448,13 @@ export function ChannelMutateDrawer({
   )
 
   const currentTypeLabel = useMemo(
-    () =>
-      CHANNEL_TYPE_OPTIONS.find((option) => option.value === currentType)
-        ?.label || `#${currentType}`,
+    () => {
+      const numType = Number(currentType)
+      return (
+        CHANNEL_TYPE_OPTIONS.find((option) => option.value === numType)
+          ?.label || `#${currentType}`
+      )
+    },
     [currentType]
   )
 
@@ -460,6 +464,14 @@ export function ChannelMutateDrawer({
       label: t(option.label),
       icon: getLobeIcon(`${getChannelTypeIcon(option.value)}.Color`, 16),
     }))
+    // Ensure REST API type (58) is always available in the dropdown
+    if (!options.some((option) => Number(option.value) === 58)) {
+      options.push({
+        value: '58',
+        label: t('REST API'),
+        icon: getLobeIcon(`${getChannelTypeIcon(58)}.Color`, 16),
+      })
+    }
     if (!options.some((option) => Number(option.value) === currentType)) {
       options.push({
         value: String(currentType),

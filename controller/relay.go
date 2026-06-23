@@ -443,6 +443,138 @@ func RelayMidjourney(c *gin.Context) {
 	}
 }
 
+// RelayRestAPI handles REST API proxy requests.
+// Supports two URL formats:
+//  1. /v1/proxy/{model_name}/*upstream_path  (explicit proxy mode)
+//  2. Called from NoRoute handler, full URL path is preserved  (transparent mode)
+func RelayRestAPI(c *gin.Context, extractedModelName ...string) {
+	requestId := c.GetString(common.RequestIdKey)
+
+	path := c.Request.URL.Path
+	modelName := ""
+
+	if len(extractedModelName) > 0 && extractedModelName[0] != "" {
+		// Called from NoRoute - model name is already extracted from first path segment
+		modelName = extractedModelName[0]
+	} else {
+		// Explicit proxy mode - extract model name from URL: /v1/proxy/{model_name}/*upstream_path
+		proxyPrefix := "/v1/proxy/"
+		if strings.HasPrefix(path, proxyPrefix) {
+			rest := strings.TrimPrefix(path, proxyPrefix)
+			parts := strings.SplitN(rest, "/", 2)
+			if len(parts) > 0 && parts[0] != "" {
+				modelName = parts[0]
+			}
+		}
+	}
+
+	if modelName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": types.OpenAIError{
+				Message: "model name is required in URL path",
+				Type:    "new_api_error",
+				Code:    "model_name_missing",
+			},
+		})
+		return
+	}
+
+	usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	channel, _, err := service.CacheGetRandomSatisfiedChannel(&service.RetryParam{
+		Ctx:        c,
+		ModelName:  modelName,
+		TokenGroup: usingGroup,
+		Retry:      common.GetPointer(0),
+	})
+	if err != nil || channel == nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"error": types.OpenAIError{
+				Message: fmt.Sprintf("no available REST API channel for model %s", modelName),
+				Type:    "new_api_error",
+				Code:    "channel_not_found",
+			},
+		})
+		return
+	}
+
+	setupErr := middleware.SetupContextForSelectedChannel(c, channel, modelName)
+	if setupErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": types.OpenAIError{
+				Message: setupErr.Error(),
+				Type:    "new_api_error",
+				Code:    "setup_channel_failed",
+			},
+		})
+		return
+	}
+
+	bodyStorage, err := common.GetBodyStorage(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": types.OpenAIError{
+				Message: "failed to read request body: " + err.Error(),
+				Type:    "new_api_error",
+				Code:    "read_body_failed",
+			},
+		})
+		return
+	}
+
+	info := &relaycommon.RelayInfo{
+		RequestId:      requestId,
+		RequestURLPath: c.Request.URL.String(),
+		RelayFormat:    types.RelayFormatRestAPI,
+		IsStream:       false,
+		StartTime:      time.Now(),
+	}
+	info.InitChannelMeta(c)
+
+	adaptor := relay.GetAdaptor(info.ApiType)
+	if adaptor == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": types.OpenAIError{
+				Message: "no adaptor found for REST API channel type",
+				Type:    "new_api_error",
+				Code:    "adaptor_not_found",
+			},
+		})
+		return
+	}
+	adaptor.Init(info)
+
+	resp, doErr := adaptor.DoRequest(c, info, common.ReaderOnly(bodyStorage))
+	if doErr != nil {
+		logger.LogError(c, fmt.Sprintf("rest api do request failed: %s", doErr.Error()))
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": types.OpenAIError{
+				Message: doErr.Error(),
+				Type:    "new_api_error",
+				Code:    "upstream_error",
+			},
+		})
+		return
+	}
+
+	httpResp, ok := resp.(*http.Response)
+	if !ok || httpResp == nil {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": types.OpenAIError{
+				Message: "invalid upstream response",
+				Type:    "new_api_error",
+				Code:    "upstream_error",
+			},
+		})
+		return
+	}
+	defer httpResp.Body.Close()
+
+	_, doRespErr := adaptor.DoResponse(c, httpResp, info)
+	if doRespErr != nil {
+		logger.LogError(c, fmt.Sprintf("rest api do response failed: %s", doRespErr.Error()))
+	}
+}
+
 func RelayNotImplemented(c *gin.Context) {
 	err := types.OpenAIError{
 		Message: "API not implemented",
